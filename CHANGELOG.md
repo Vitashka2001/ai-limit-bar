@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.1 - 2026-12-16
+
+- Keeps the menu open after **Refresh** and shows progress, the update time with seconds, or a failure.
+- When Claude Code's data is under a minute old, shows when newer data will be available and fetches it then.
+- No longer treats a refresh within that minute as a failure, which delayed the next automatic update.
+
 ## 2.5.0 - 2026-12-16
 
 - Fixes the menu bar showing `--` for Claude most of the time.

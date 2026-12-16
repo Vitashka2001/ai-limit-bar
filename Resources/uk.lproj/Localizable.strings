@@ -8,6 +8,7 @@
 "menu.startingLogin" = "Запуск входу...";
 "menu.launchAtLogin" = "Запускати під час входу";
 "menu.refresh" = "Оновити";
+"menu.refreshing" = "Оновлюємо…";
 "menu.language" = "Мова";
 "menu.quit" = "Повністю вимкнути";
 
@@ -55,6 +56,9 @@
 "claude.desktopUpdated" = "Desktop · оновлено %@";
 "claude.desktopStale" = "Desktop · %@ · дані застаріли";
 "claude.desktopUnavailable" = "Desktop не встановлено · кеш від %@";
+"claude.refreshing" = "Оновлюємо…";
+"claude.nextUpdate" = "Актуально на %@ · нові дані о %@";
+"claude.refreshFailed" = "Не вдалося оновити · дані від %@";
 "claude.refreshingViaDesktop" = "Оновлення через Desktop…";
 "claude.waitingForCode" = "Очікування першої відповіді Claude Code";
 "claude.noLiveSource" = "Джерело автооновлення Claude не знайдено";

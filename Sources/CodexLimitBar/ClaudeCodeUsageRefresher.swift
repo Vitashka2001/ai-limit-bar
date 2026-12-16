@@ -6,9 +6,12 @@ import Foundation
 /// `/usage` is a local command: it sends nothing to a model and spends no quota. Claude Code
 /// handles authentication itself, so AI Limit Bar never sees credentials.
 enum ClaudeCodeUsageRefresher {
+    /// Claude Code answers from its cache when the last sample is younger than 60 seconds,
+    /// so asking more often cannot return newer numbers.
+    static let minimumInterval: TimeInterval = 61
     private static let timeout: TimeInterval = 25
 
-    /// Returns true when Claude Code wrote a newer usage sample.
+    /// Returns true when the cache holds a newer or still current usage sample.
     static func refresh() async -> Bool {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
@@ -22,7 +25,8 @@ enum ClaudeCodeUsageRefresher {
         for executableURL in ClaudeCodeIntegration.executableURLs() {
             guard run(executableURL) else { continue }
             // Every executable shares one cache, so asking another one would not help.
-            return (ClaudeUsageReader.claudeCodeConfigFetchedAt() ?? .distantPast) > previous
+            let current = ClaudeUsageReader.claudeCodeConfigFetchedAt() ?? .distantPast
+            return current > previous || Date().timeIntervalSince(current) < minimumInterval
         }
         return false
     }

@@ -8,6 +8,7 @@
 "menu.startingLogin" = "Starting sign-in...";
 "menu.launchAtLogin" = "Launch at login";
 "menu.refresh" = "Refresh";
+"menu.refreshing" = "Refreshing…";
 "menu.language" = "Language";
 "menu.quit" = "Quit completely";
 
@@ -55,6 +56,9 @@
 "claude.desktopUpdated" = "Desktop · updated %@";
 "claude.desktopStale" = "Desktop · %@ · stale";
 "claude.desktopUnavailable" = "Desktop not installed · cached %@";
+"claude.refreshing" = "Refreshing…";
+"claude.nextUpdate" = "Up to date at %@ · newer data at %@";
+"claude.refreshFailed" = "Could not refresh · data from %@";
 "claude.refreshingViaDesktop" = "Updating via Desktop…";
 "claude.waitingForCode" = "Waiting for the first Claude Code response";
 "claude.noLiveSource" = "No automatic Claude source found";

@@ -18,7 +18,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private static let claudeUsageSignatureDefaultsKey = "claudeUsageSignature"
     private static let claudeLastUsageChangeDefaultsKey = "claudeLastUsageChangeAt"
     private static let claudeCodePollInterval: TimeInterval = 5 * 60
-    private static let claudeCodeMenuPollInterval: TimeInterval = 60
     private static let claudeCodeMaximumRetryInterval: TimeInterval = 30 * 60
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: 90)
@@ -35,6 +34,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let launchAtLoginItem = NSMenuItem(title: L10n.string("menu.launchAtLogin"), action: nil, keyEquivalent: "")
     private let languageItem = NSMenuItem(title: L10n.string("menu.language"), action: nil, keyEquivalent: "")
     private let refreshItem = NSMenuItem(title: L10n.string("menu.refresh"), action: nil, keyEquivalent: "r")
+    private lazy var refreshItemView = RefreshMenuItemView(
+        title: L10n.string("menu.refresh"),
+        symbol: "arrow.clockwise",
+        shortcut: "⌘R"
+    ) { [weak self] in self?.refreshNow() }
 
     private var refreshTimer: Timer?
     private var codexSnapshot: RateLimitSnapshot?
@@ -46,6 +50,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var claudeProviderVisible = true
     private var claudeLastLaunchAttemptAt: Date?
     private var claudeCodeRefreshInProgress = false
+    private var claudeCodeFollowUpTimer: Timer?
     private var claudeCodeLastRefreshAttemptAt: Date?
     private var claudeCodeRefreshFailures = 0
     private var claudeUsageSignature: [String: Double] = [:]
@@ -105,6 +110,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     func stop() {
         refreshTimer?.invalidate()
         refreshTimer = nil
+        cancelClaudeCodeFollowUp()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
         stopOwnedClaudeDesktop()
@@ -142,6 +148,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         configureMenuItem(refreshItem, action: #selector(refreshNow), symbol: "arrow.clockwise")
+        refreshItem.view = refreshItemView
         menu.addItem(refreshItem)
 
         let quitItem = NSMenuItem(title: L10n.string("menu.quit"), action: #selector(quit), keyEquivalent: "q")
@@ -348,12 +355,43 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             }
         }
 
+        cancelClaudeCodeFollowUp()
         claudeCodeRefreshInProgress = true
         claudeCodeLastRefreshAttemptAt = now
+        render()
+        updateActionAvailability()
         Task { [weak self] in
             let succeeded = await ClaudeCodeUsageRefresher.refresh()
             self?.completeClaudeCodeRefresh(succeeded: succeeded, force: force)
         }
+    }
+
+    /// Seconds until Claude Code can supply newer numbers, or nil when it can do so now.
+    private func claudeCodeCooldown(now: Date = Date()) -> TimeInterval? {
+        guard ClaudeCodeIntegration.isAvailable,
+              let fetchedAt = ClaudeUsageReader.claudeCodeConfigFetchedAt() else { return nil }
+        let remaining = ClaudeCodeUsageRefresher.minimumInterval - now.timeIntervalSince(fetchedAt)
+        return remaining > 0 ? min(remaining, ClaudeCodeUsageRefresher.minimumInterval) : nil
+    }
+
+    private func scheduleClaudeCodeFollowUp(after delay: TimeInterval) {
+        guard !claudeCodeRefreshInProgress else { return }
+        cancelClaudeCodeFollowUp()
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.claudeCodeFollowUpTimer = nil
+                self.refreshClaude(force: true)
+            }
+        }
+        // Common modes keep the timer running while the menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        claudeCodeFollowUpTimer = timer
+    }
+
+    private func cancelClaudeCodeFollowUp() {
+        claudeCodeFollowUpTimer?.invalidate()
+        claudeCodeFollowUpTimer = nil
     }
 
     private func completeClaudeCodeRefresh(succeeded: Bool, force: Bool) {
@@ -432,6 +470,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
         switch claudeResult {
         case .available(let snapshot):
+            if let status = claudeCodeRefreshStatus(snapshot) {
+                return ProviderDashboardState(
+                    provider: .claude,
+                    status: status,
+                    windows: snapshot.limits.adjusted(to: Date()).windows,
+                    isStale: !snapshot.isFresh()
+                )
+            }
             let key: String
             switch (snapshot.source, snapshot.isFresh()) {
             case (.claudeCode, true): key = "claude.codeUpdated"
@@ -459,6 +505,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         case .failed:
             return ProviderDashboardState(provider: .claude, status: L10n.string("claude.failed"), windows: [])
         }
+    }
+
+    private func claudeCodeRefreshStatus(_ snapshot: ClaudeUsageSnapshot) -> String? {
+        if claudeCodeRefreshInProgress { return L10n.string("claude.refreshing") }
+        let fetchedAt = Self.timeFormatter.string(from: snapshot.limits.fetchedAt)
+        if let next = claudeCodeFollowUpTimer?.fireDate {
+            return L10n.format("claude.nextUpdate", fetchedAt, Self.timeFormatter.string(from: next))
+        }
+        if claudeCodeRefreshFailures > 0 {
+            return L10n.format("claude.refreshFailed", Self.dateFormatter.string(from: snapshot.limits.fetchedAt))
+        }
+        return nil
     }
 
     private func selectDisplayedLimits(now: Date = Date()) -> [DisplayedLimit] {
@@ -560,6 +618,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         } else {
             refreshTimer?.invalidate()
             refreshTimer = nil
+            cancelClaudeCodeFollowUp()
             stopOwnedClaudeDesktop()
             client.stop()
             clientConnected = false
@@ -571,6 +630,10 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func updateActionAvailability() {
         refreshItem.isEnabled = monitoringEnabled
+        refreshItemView.isEnabled = monitoringEnabled
+        refreshItemView.title = L10n.string(
+            monitoringEnabled && claudeCodeRefreshInProgress ? "menu.refreshing" : "menu.refresh"
+        )
         switchAccountItem.isHidden = !codexProviderVisible
         switchClaudeAccountItem.isHidden = !claudeProviderVisible
         claudeAutomaticRefreshItem.isHidden = !claudeProviderVisible
@@ -590,7 +653,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func refreshNow() {
         guard monitoringEnabled else { return }
         if codexProviderVisible { client.refresh() }
-        if claudeProviderVisible { refreshClaude(force: true) }
+        guard claudeProviderVisible else { return }
+        readClaudeUsage()
+        if let delay = claudeCodeCooldown() {
+            scheduleClaudeCodeFollowUp(after: delay)
+            render()
+        } else {
+            refreshClaude(force: true)
+        }
     }
 
     @objc private func toggleMonitoring() {
@@ -984,7 +1054,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         refreshLaunchAtLoginState()
         if monitoringEnabled {
             if codexProviderVisible { client.refresh() }
-            if claudeProviderVisible { refreshClaude(maximumAge: Self.claudeCodeMenuPollInterval) }
+            if claudeProviderVisible { refreshClaude(maximumAge: ClaudeCodeUsageRefresher.minimumInterval) }
         }
         menu.update()
         let width = max(Self.minimumContentWidth, menu.size.width)
@@ -1013,7 +1083,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         formatter.locale = L10n.language.locale
         formatter.doesRelativeDateFormatting = true
         formatter.dateStyle = .short
-        formatter.timeStyle = .short
+        // Seconds make it visible that a manual refresh did something.
+        formatter.timeStyle = .medium
+        return formatter
+    }()
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = L10n.language.locale
+        formatter.dateStyle = .none
+        formatter.timeStyle = .medium
         return formatter
     }()
 }
