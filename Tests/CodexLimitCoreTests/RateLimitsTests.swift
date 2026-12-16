@@ -117,6 +117,62 @@ import Testing
     #expect(snapshot.lastUsageChangeAt == firstDate)
 }
 
+@Test func parsesUsageCachedByClaudeCode() throws {
+    let json = #"""
+    {
+      "oauthAccount":{"emailAddress":"user@example.com"},
+      "cachedUsageUtilization":{
+        "fetchedAtMs":1785620500000,
+        "accountUuid":"account",
+        "utilization":{
+          "five_hour":{"utilization":22,"resets_at":"2026-08-02T00:20:00.164175+00:00"},
+          "seven_day":{"utilization":2,"resets_at":null},
+          "seven_day_opus":null,
+          "some_future_limit":{"unexpected":true}
+        }
+      }
+    }
+    """#
+    let decoded = try ClaudeCodeConfigUsage.decode(Data(json.utf8))
+    let snapshot = try #require(decoded)
+
+    #expect(snapshot.windows.count == 2)
+    #expect(snapshot.fiveHour?.remainingPercent == 78)
+    #expect(snapshot.fiveHour?.resetsAt == Date(timeIntervalSince1970: 1_785_630_000))
+    #expect(snapshot.weekly?.remainingPercent == 98)
+    #expect(snapshot.weekly?.resetsAt == nil)
+    #expect(snapshot.fetchedAt == Date(timeIntervalSince1970: 1_785_620_500))
+}
+
+@Test func ignoresClaudeCodeConfigWithoutUsage() throws {
+    #expect(try ClaudeCodeConfigUsage.decode(Data(#"{"numStartups":3}"#.utf8)) == nil)
+}
+
+@Test func treatsWindowAsFullAfterItsResetTime() {
+    let fetchedAt = Date(timeIntervalSince1970: 1_785_620_500)
+    let snapshot = RateLimitSnapshot(planType: nil, windows: [
+        RateLimitWindow(usedPercent: 90, windowDurationMinutes: 300, resetsAt: fetchedAt.addingTimeInterval(600)),
+        RateLimitWindow(usedPercent: 40, windowDurationMinutes: 10_080, resetsAt: fetchedAt.addingTimeInterval(90_000)),
+    ], fetchedAt: fetchedAt)
+
+    #expect(snapshot.adjusted(to: fetchedAt.addingTimeInterval(599)) == snapshot)
+    let later = snapshot.adjusted(to: fetchedAt.addingTimeInterval(600))
+    #expect(later.fiveHour?.remainingPercent == 100)
+    #expect(later.weekly?.remainingPercent == 60)
+}
+
+@Test func dropsWindowsWithoutResetTimeWhenCacheOutlivesThem() {
+    let fetchedAt = Date(timeIntervalSince1970: 1_785_620_500)
+    let snapshot = RateLimitSnapshot(planType: nil, windows: [
+        RateLimitWindow(usedPercent: 0, windowDurationMinutes: 300, resetsAt: nil),
+        RateLimitWindow(usedPercent: 34, windowDurationMinutes: 10_080, resetsAt: nil),
+    ], fetchedAt: fetchedAt)
+
+    let later = snapshot.adjusted(to: fetchedAt.addingTimeInterval(20 * 3_600))
+    #expect(later.fiveHour == nil)
+    #expect(later.weekly?.remainingPercent == 66)
+}
+
 @Test func parsesChatGPTAccountWithoutCredentials() throws {
     let json = #"""
     {"id":8,"result":{"account":{"type":"chatgpt","email":"user@example.com","planType":"plus"},"requiresOpenaiAuth":true}}

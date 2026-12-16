@@ -22,20 +22,22 @@ AI Limit Bar shows the most relevant fresh quota in the menu bar and all detecte
 - lets you hide Codex or Claude from both the dashboard and menu-bar indicator;
 - green at 50–100%, yellow at 20–49%, and red below 20%;
 - supports Codex account switching and opens Claude Desktop directly at profile settings;
-- receives live Claude limits from the official Claude Code status-line interface;
+- refreshes Claude limits through the installed Claude Code, including the copy bundled with the VS Code extension;
 - automatically uses a brief Claude Desktop refresh only when fresh Claude Code data is unavailable;
 - offers official Claude Code and Desktop setup links when no live Claude source is available;
-- marks stale Claude data instead of presenting it as current;
+- dims the last known Claude value when it is stale instead of hiding it or presenting it as current;
 - English, Ukrainian, and Russian interface languages;
 - manual refresh, monitoring pause, and launch at login.
 
 ## Data Sources
 
-Codex data comes from the locally installed `codex app-server`. For Claude, the preferred source is the official Claude Code [`statusLine`](https://code.claude.com/docs/en/statusline) interface. When the current Claude Code experience runs the status line, it supplies the 5-hour and 7-day percentages and reset times after a response. AI Limit Bar stores only those limit values and timestamps, then refreshes the menu bar immediately.
+Codex data comes from the locally installed `codex app-server`. For Claude, the main source is the usage that Claude Code caches in `~/.claude.json`. When that sample is older than about five minutes, AI Limit Bar runs the official `claude -p /usage` command in the background so that Claude Code refreshes it. The command is local to Claude Code: it makes no model request and uses no quota. It works with a standalone `claude` or with the one bundled in the VS Code, VS Code Insiders, or Cursor extension.
 
-Enable **Automatic Claude updates** once to install the local bridge in `~/.claude/settings.json`. It is available to Claude.ai Pro/Max subscribers after the first response in a Claude Code experience that runs `statusLine`. The VS Code side panel may not run it; in that case the Desktop fallback is used automatically. The bridge does not make network requests and never reads passwords, OAuth tokens, cookies, or API keys. If another status line is already configured, AI Limit Bar leaves it unchanged.
+An additional source is the official Claude Code [`statusLine`](https://code.claude.com/docs/en/statusline) interface. When the current Claude Code experience runs the status line, it supplies the 5-hour and 7-day percentages and reset times after a response. AI Limit Bar stores only those limit values and timestamps, then refreshes the menu bar immediately.
 
-When fresh Claude Code data is unavailable, automatic updates can briefly launch Claude Desktop without activation and read its `plan-usage-history.json`. AI Limit Bar hides the process immediately, restores the previously active app if Electron requests focus, and terminates only the exact process it started after fresh data arrives or after 30 seconds. If Desktop is already running, no second launch occurs. If it is not installed, the fallback is skipped. Third-party IDE extensions such as Cline can use separate API billing and may not expose Claude.ai subscription limits.
+Turn **Automatic Claude updates** off and on again to install the local bridge in `~/.claude/settings.json`. It is available to Claude.ai Pro/Max subscribers after the first response in a Claude Code experience that runs `statusLine`. The VS Code side panel may not run it; the `/usage` refresh covers that case. The bridge does not make network requests and never reads passwords, OAuth tokens, cookies, or API keys. If another status line is already configured, AI Limit Bar leaves it unchanged.
+
+When Claude Code is not installed or does not answer, automatic updates can briefly launch Claude Desktop without activation and read its `plan-usage-history.json`. AI Limit Bar hides the process immediately, restores the previously active app if Electron requests focus, and terminates only the exact process it started after fresh data arrives or after 30 seconds. If Desktop is already running, no second launch occurs. If it is not installed, the fallback is skipped. Third-party IDE extensions such as Cline can use separate API billing and may not expose Claude.ai subscription limits.
 
 ## Requirements And Installation
 
@@ -43,7 +45,7 @@ When fresh Claude Code data is unavailable, automatic updates can briefly launch
 - Codex or the official Codex editor extension for Codex limits;
 - official Claude Code for live Claude limits, or Claude Desktop for cached fallback data.
 
-Download `AI-Limit-Bar-2.4.8.dmg` from the [latest release](https://github.com/Vitashka2001/ai-limit-bar/releases/latest), drag **AI Limit Bar** into `Applications`, and launch it.
+Download `AI-Limit-Bar-2.5.0.dmg` from the [latest release](https://github.com/Vitashka2001/ai-limit-bar/releases/latest), drag **AI Limit Bar** into `Applications`, and launch it.
 
 The public build is locally signed but not notarized. If macOS blocks the first launch, right-click the app, choose **Open**, and confirm once.
 

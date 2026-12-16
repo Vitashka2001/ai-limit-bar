@@ -21,27 +21,30 @@ enum ClaudeCodeIntegration {
     }
 
     static var isAvailable: Bool {
+        !executableURLs().isEmpty
+    }
+
+    /// Claude Code executables in order of preference: standalone installs first,
+    /// then the newest binary bundled with each editor extension.
+    static func executableURLs() -> [URL] {
         let fileManager = FileManager.default
         let home = fileManager.homeDirectoryForCurrentUser
-        let executableURLs = [
+        let standalone = [
+            home.appendingPathComponent(".local/bin/claude"),
             URL(fileURLWithPath: "/opt/homebrew/bin/claude"),
             URL(fileURLWithPath: "/usr/local/bin/claude"),
-            home.appendingPathComponent(".local/bin/claude"),
             home.appendingPathComponent(".claude/local/claude"),
         ]
-        if executableURLs.contains(where: { fileManager.isExecutableFile(atPath: $0.path) }) {
-            return true
+        let bundled = [".vscode", ".vscode-insiders", ".cursor"].compactMap { editor -> URL? in
+            let root = home.appendingPathComponent("\(editor)/extensions")
+            let entries = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []
+            return entries
+                .filter { $0.lowercased().hasPrefix("anthropic.claude-code-") }
+                .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+                .map { root.appendingPathComponent("\($0)/resources/native-binary/claude") }
+                .first { fileManager.isExecutableFile(atPath: $0.path) }
         }
-
-        let extensionRoots = [
-            home.appendingPathComponent(".vscode/extensions"),
-            home.appendingPathComponent(".vscode-insiders/extensions"),
-            home.appendingPathComponent(".cursor/extensions"),
-        ]
-        return extensionRoots.contains { root in
-            guard let entries = try? fileManager.contentsOfDirectory(atPath: root.path) else { return false }
-            return entries.contains { $0.lowercased().hasPrefix("anthropic.claude-code-") }
-        }
+        return standalone.filter { fileManager.isExecutableFile(atPath: $0.path) } + bundled
     }
 
     static func install(executableURL: URL) -> InstallResult {
@@ -104,7 +107,7 @@ enum ClaudeCodeIntegration {
         applicationSupportURL.appendingPathComponent("claude-code-usage.json")
     }
 
-    private static var applicationSupportURL: URL {
+    static var applicationSupportURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/AI Limit Bar", isDirectory: true)
     }
