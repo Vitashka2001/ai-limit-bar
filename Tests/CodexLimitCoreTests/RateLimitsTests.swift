@@ -193,3 +193,44 @@ import Testing
     let account = try CodexAccount.decodeAppServerMessage(Data(json.utf8))
     #expect(account == nil)
 }
+
+/// `#expect` cannot wrap a mutating call, so the observation happens out here.
+private func observe(_ tracker: inout UsageActivityTracker, _ windows: [RateLimitWindow], at date: Date) -> Bool {
+    tracker.observe(windows, at: date)
+}
+
+@Test func countsOnlyUsageGrowthAsActivity() {
+    let start = Date(timeIntervalSince1970: 1_793_000_000)
+    func windows(_ five: Double, _ week: Double) -> [RateLimitWindow] {
+        [
+            RateLimitWindow(identifier: "five_hour", usedPercent: five, windowDurationMinutes: 300, resetsAt: nil),
+            RateLimitWindow(identifier: "seven_day", usedPercent: week, windowDurationMinutes: 10_080, resetsAt: nil),
+        ]
+    }
+    var tracker = UsageActivityTracker()
+
+    // The first reading has nothing to compare against.
+    #expect(!observe(&tracker, windows(30, 10), at: start))
+    #expect(tracker.lastActivityAt == nil)
+
+    #expect(!observe(&tracker, windows(30, 10), at: start.addingTimeInterval(60)))
+    #expect(observe(&tracker, windows(31, 10), at: start.addingTimeInterval(120)))
+    #expect(tracker.lastActivityAt == start.addingTimeInterval(120))
+
+    // A reset emptying the window is time passing, not use.
+    #expect(!observe(&tracker, windows(0, 10), at: start.addingTimeInterval(180)))
+    #expect(tracker.lastActivityAt == start.addingTimeInterval(120))
+
+    // Growth from the new, lower baseline counts again.
+    #expect(observe(&tracker, windows(2, 10), at: start.addingTimeInterval(240)))
+    #expect(tracker.lastActivityAt == start.addingTimeInterval(240))
+}
+
+@Test func resumesActivityTrackingFromAStoredBaseline() {
+    let now = Date(timeIntervalSince1970: 1_793_000_000)
+    var tracker = UsageActivityTracker(signature: ["five_hour": 20], lastActivityAt: nil)
+    let windows = [RateLimitWindow(identifier: "five_hour", usedPercent: 25, windowDurationMinutes: 300, resetsAt: nil)]
+    // Usage grew while the app was closed, so the first reading after launch counts.
+    #expect(observe(&tracker, windows, at: now))
+    #expect(tracker.lastActivityAt == now)
+}

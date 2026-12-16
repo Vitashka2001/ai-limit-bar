@@ -4,6 +4,9 @@ import CodexLimitCore
 enum ClaudeCodeIntegration {
     static let usageUpdatedNotification = Notification.Name("com.vitashka2001.AILimitBar.claudeCodeUsageUpdated")
     static let commandArgument = "--capture-claude-usage"
+    /// Claude Code also re-runs the status line on this cadence, so limits keep
+    /// arriving during a long response instead of only after it finishes.
+    private static let refreshIntervalSeconds = 30
 
     enum InstallResult {
         case installed
@@ -55,11 +58,29 @@ enum ClaudeCodeIntegration {
             return .conflict
         }
 
-        root["statusLine"] = [
+        root["statusLine"] = bridge(for: executableURL)
+        return writeSettings(root) ? .installed : .failed
+    }
+
+    /// Updates an existing bridge that points at a moved app or predates `refreshInterval`.
+    /// Never adds a bridge and never touches a status line that belongs to someone else.
+    static func repairIfNeeded(executableURL: URL) {
+        guard var root = readSettings(),
+              let statusLine = root["statusLine"] as? [String: Any],
+              let command = statusLine["command"] as? String,
+              command.contains(commandArgument) else { return }
+        let expected = bridge(for: executableURL)
+        guard !NSDictionary(dictionary: statusLine).isEqual(to: expected) else { return }
+        root["statusLine"] = expected
+        _ = writeSettings(root)
+    }
+
+    private static func bridge(for executableURL: URL) -> [String: Any] {
+        [
             "type": "command",
             "command": "\(shellQuote(executableURL.path)) \(commandArgument)",
+            "refreshInterval": refreshIntervalSeconds,
         ]
-        return writeSettings(root) ? .installed : .failed
     }
 
     static func uninstall() -> Bool {
