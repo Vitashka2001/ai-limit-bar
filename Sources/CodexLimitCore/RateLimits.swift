@@ -72,6 +72,26 @@ public struct RateLimitSnapshot: Equatable, Sendable {
         }
     }
 
+    /// Corrects cached windows for the time that has passed since they were fetched.
+    /// A window whose reset time has passed is full again. A window without a reset time
+    /// is dropped once the cache is older than the window itself, because it says nothing anymore.
+    public func adjusted(to date: Date) -> RateLimitSnapshot {
+        let age = date.timeIntervalSince(fetchedAt)
+        let current = windows.compactMap { window -> RateLimitWindow? in
+            if let resetsAt = window.resetsAt {
+                guard resetsAt <= date else { return window }
+                return RateLimitWindow(
+                    identifier: window.identifier,
+                    usedPercent: 0,
+                    windowDurationMinutes: window.windowDurationMinutes,
+                    resetsAt: nil
+                )
+            }
+            return age > TimeInterval(window.windowDurationMinutes * 60) ? nil : window
+        }
+        return RateLimitSnapshot(planType: planType, windows: current, fetchedAt: fetchedAt)
+    }
+
     public static func decodeAppServerMessage(_ data: Data) throws -> RateLimitSnapshot? {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let result = root["result"] as? [String: Any],

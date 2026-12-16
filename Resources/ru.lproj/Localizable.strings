@@ -35,6 +35,7 @@
 "limits.noData" = "Нет данных о лимитах";
 "limits.noFreshData" = "Нет свежих данных";
 "limits.noFreshData.subtitle" = "Ожидаем Codex или Claude";
+"limits.staleTooltip" = "Последнее известное значение, ожидаем обновления";
 "limits.providerTooltip" = "%@ · %@ · осталось %d%%";
 "limits.noWindow" = "Codex не вернул доступное окно";
 "limits.tooltip" = "Лимиты Codex: %@";
@@ -89,8 +90,6 @@
 "alert.claudeSetup.message" = "Нет доступного источника актуальных лимитов Claude. Установите Claude Code, войдите в аккаунт и используйте его в терминале, чтобы обновлять лимиты после каждого ответа. Либо установите Claude Desktop и войдите в аккаунт для автоматических фоновых обновлений.";
 "alert.claudeSetup.codeButton" = "Инструкция Claude Code";
 "alert.claudeSetup.desktopButton" = "Скачать Desktop";
-"alert.claudeIntegrationConflict.title" = "Строка статуса Claude Code уже настроена";
-"alert.claudeIntegrationConflict.message" = "AI Limit Bar не стала заменять существующую строку статуса. Удалите её в настройках Claude Code перед включением автообновления лимитов.";
 "alert.claudeIntegrationFailed.title" = "Не удалось обновить настройки Claude Code";
 "alert.claudeIntegrationFailed.message" = "Проверьте доступ к ~/.claude/settings.json и повторите попытку.";
 "alert.ok" = "OK";

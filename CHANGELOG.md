@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.0 - 2026-12-16
+
+- Fixes the menu bar showing `--` for Claude most of the time.
+- Reads Claude limits and reset times from Claude Code's own usage cache and refreshes it with the official `/usage` command, including for people who only use the VS Code extension.
+- Shows the last known Claude value dimmed instead of a dash, and accounts for windows that have reset since.
+- Matches Desktop freshness to its 15-minute sampling and launches Desktop only when Claude Code is unavailable or does not answer.
+- Allows automatic Claude updates when another Claude Code status line is configured.
+
 ## 2.4.8 - 2026-08-09
 
 - Gives percentages the same vertical spacing above progress bars in compact and reset-detail rows.

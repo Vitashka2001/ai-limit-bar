@@ -35,6 +35,7 @@
 "limits.noData" = "No limit data";
 "limits.noFreshData" = "No fresh limit data";
 "limits.noFreshData.subtitle" = "Waiting for Codex or Claude";
+"limits.staleTooltip" = "Last known value, waiting for an update";
 "limits.providerTooltip" = "%@ · %@ · %d%% remaining";
 "limits.noWindow" = "Codex did not return an available window";
 "limits.tooltip" = "Codex limits: %@";
@@ -89,8 +90,6 @@
 "alert.claudeSetup.message" = "No live Claude limit source is available. Install Claude Code, sign in, and use it in Terminal to update limits after each response. Or install and sign in to Claude Desktop for automatic background updates.";
 "alert.claudeSetup.codeButton" = "Claude Code guide";
 "alert.claudeSetup.desktopButton" = "Download Desktop";
-"alert.claudeIntegrationConflict.title" = "Claude Code status line is already configured";
-"alert.claudeIntegrationConflict.message" = "AI Limit Bar did not replace your existing status line. Remove it in Claude Code settings before enabling automatic limit updates.";
 "alert.claudeIntegrationFailed.title" = "Could not update Claude Code settings";
 "alert.claudeIntegrationFailed.message" = "Check access to ~/.claude/settings.json and try again.";
 "alert.ok" = "OK";

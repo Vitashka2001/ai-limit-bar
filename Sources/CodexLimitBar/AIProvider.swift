@@ -47,4 +47,5 @@ enum AIProvider: String, CaseIterable, Sendable {
 struct DisplayedLimit {
     let provider: AIProvider
     let window: RateLimitWindow
+    var isStale = false
 }
