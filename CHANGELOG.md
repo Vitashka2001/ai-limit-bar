@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.0 - 2026-12-16
+
+- Refreshes Claude limits about every two minutes while Claude is in use and every five minutes otherwise.
+- Refreshes limits shortly after the Mac wakes from sleep.
+- Retries a failed refresh after one minute, backing off to 30 minutes.
+- Counts only growing usage as activity for both services, so a limit reset no longer looks like use.
+- Launches Claude Desktop only when Claude Code is not installed, no longer when a refresh fails, for example offline.
+- Keeps an existing status-line bridge working after the app is moved, and updates it every 30 seconds during a session.
+
 ## 2.5.1 - 2026-12-16
 
 - Keeps the menu open after **Refresh** and shows progress, the update time with seconds, or a failure.

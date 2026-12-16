@@ -17,7 +17,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private static let claudeLaunchRetryInterval: TimeInterval = 10 * 60
     private static let claudeUsageSignatureDefaultsKey = "claudeUsageSignature"
     private static let claudeLastUsageChangeDefaultsKey = "claudeLastUsageChangeAt"
-    private static let claudeCodePollInterval: TimeInterval = 5 * 60
+    // Slightly under whole minutes, so the 60-second timer does not skip a tick.
+    private static let claudeCodeActivePollInterval: TimeInterval = 2 * 60 - 10
+    private static let claudeCodeIdlePollInterval: TimeInterval = 5 * 60 - 10
+    private static let claudeCodeInitialRetryInterval: TimeInterval = 60
+    private static let wakeRefreshDelay: TimeInterval = 5
     private static let claudeCodeMaximumRetryInterval: TimeInterval = 30 * 60
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: 90)
@@ -53,16 +57,20 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var claudeCodeFollowUpTimer: Timer?
     private var claudeCodeLastRefreshAttemptAt: Date?
     private var claudeCodeRefreshFailures = 0
-    private var claudeUsageSignature: [String: Double] = [:]
-    private var claudeLastUsageChangeAt: Date?
     private var claudeDesktopRefreshPID: pid_t?
     private var claudeDesktopLaunchID: UUID?
     private var claudePreviousApplicationPID: pid_t?
     private var claudeRefreshChecksRemaining = 0
     private var clientConnected = false
     private var loginInProgress = false
-    private var codexUsageSignature: [String: Double] = [:]
-    private var codexLastUsageChangeAt: Date?
+    private var codexActivity = StatusBarController.loadActivity(
+        signatureKey: StatusBarController.codexUsageSignatureDefaultsKey,
+        dateKey: StatusBarController.codexLastUsageChangeDefaultsKey
+    )
+    private var claudeActivity = StatusBarController.loadActivity(
+        signatureKey: StatusBarController.claudeUsageSignatureDefaultsKey,
+        dateKey: StatusBarController.claudeLastUsageChangeDefaultsKey
+    )
     private var frontmostProvider: AIProvider?
 
     override init() {
@@ -77,9 +85,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if !codexProviderVisible && !claudeProviderVisible {
             codexProviderVisible = true
         }
-        claudeUsageSignature = defaults.dictionary(forKey: Self.claudeUsageSignatureDefaultsKey)?
-            .compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
-        claudeLastUsageChangeAt = defaults.object(forKey: Self.claudeLastUsageChangeDefaultsKey) as? Date
         frontmostProvider = provider(for: NSWorkspace.shared.frontmostApplication)
         configureStatusItem()
         configureClient()
@@ -89,6 +94,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             name: NSWorkspace.didActivateApplicationNotification,
             object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(systemDidWake),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
         DistributedNotificationCenter.default().addObserver(
             self,
             selector: #selector(claudeCodeUsageUpdated),
@@ -96,6 +107,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             object: nil
         )
         LaunchAtLoginManager.migrateIfNeeded()
+        if let executableURL = Bundle.main.executableURL {
+            ClaudeCodeIntegration.repairIfNeeded(executableURL: executableURL)
+        }
         let storedClaudeRefresh = UserDefaults.standard.object(
             forKey: Self.claudeAutomaticRefreshDefaultsKey
         ) as? Bool
@@ -269,43 +283,57 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     private func apply(_ snapshot: RateLimitSnapshot) {
-        let signature = Dictionary(uniqueKeysWithValues: snapshot.windows.enumerated().map { index, window in
-            (window.identifier ?? "\(window.windowDurationMinutes)-\(index)", window.usedPercent)
-        })
-        if codexUsageSignature.isEmpty {
-            let defaults = UserDefaults.standard
-            let storedSignature = defaults.dictionary(forKey: Self.codexUsageSignatureDefaultsKey)?
-                .compactMapValues { ($0 as? NSNumber)?.doubleValue }
-            if storedSignature == signature {
-                codexLastUsageChangeAt = defaults.object(
-                    forKey: Self.codexLastUsageChangeDefaultsKey
-                ) as? Date
-            } else {
-                recordCodexActivity(signature: signature)
-            }
-        } else if signature != codexUsageSignature {
-            recordCodexActivity(signature: signature)
-        }
-        codexUsageSignature = signature
+        Self.observe(
+            snapshot,
+            in: &codexActivity,
+            signatureKey: Self.codexUsageSignatureDefaultsKey,
+            dateKey: Self.codexLastUsageChangeDefaultsKey
+        )
         codexSnapshot = snapshot
         render()
     }
 
-    private func recordCodexActivity(signature: [String: Double], at date: Date = Date()) {
-        codexLastUsageChangeAt = date
-        UserDefaults.standard.set(signature, forKey: Self.codexUsageSignatureDefaultsKey)
-        UserDefaults.standard.set(date, forKey: Self.codexLastUsageChangeDefaultsKey)
+    private static func loadActivity(signatureKey: String, dateKey: String) -> UsageActivityTracker {
+        let defaults = UserDefaults.standard
+        let signature = defaults.dictionary(forKey: signatureKey)?
+            .compactMapValues { ($0 as? NSNumber)?.doubleValue } ?? [:]
+        return UsageActivityTracker(signature: signature, lastActivityAt: defaults.object(forKey: dateKey) as? Date)
     }
 
-    private func refreshClaude(force: Bool = false, maximumAge: TimeInterval = claudeCodePollInterval) {
+    /// Persists every change, drops included, so growth that happens while the app
+    /// is closed still registers on the next launch.
+    private static func observe(
+        _ snapshot: RateLimitSnapshot,
+        in tracker: inout UsageActivityTracker,
+        signatureKey: String,
+        dateKey: String
+    ) {
+        let previous = tracker.signature
+        tracker.observe(snapshot.windows, at: snapshot.fetchedAt)
+        guard tracker.signature != previous else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(tracker.signature, forKey: signatureKey)
+        defaults.set(tracker.lastActivityAt, forKey: dateKey)
+    }
+
+    private func refreshClaude(force: Bool = false, maximumAge: TimeInterval? = nil) {
         readClaudeUsage()
         render()
         updateActionAvailability()
-        refreshClaudeViaCodeIfNeeded(force: force, maximumAge: maximumAge)
-        // Desktop is a visible, heavier fallback: use it only when Claude Code cannot answer.
-        if !claudeCodeRefreshInProgress {
+        if ClaudeCodeIntegration.isAvailable {
+            refreshClaudeViaCodeIfNeeded(force: force, maximumAge: maximumAge ?? claudeCodePollInterval())
+        } else {
             refreshClaudeViaDesktopIfNeeded(force: force)
         }
+    }
+
+    /// Follows Claude closely while it is being used and backs off when it is idle.
+    private func claudeCodePollInterval(now: Date = Date()) -> TimeInterval {
+        guard let activity = claudeActivity.lastActivityAt,
+              now.timeIntervalSince(activity) <= Self.recentActivityInterval else {
+            return Self.claudeCodeIdlePollInterval
+        }
+        return Self.claudeCodeActivePollInterval
     }
 
     private func readClaudeUsage() {
@@ -313,33 +341,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         // Claude may be rewriting the file right now; keep the last good value.
         if case .failed = result, case .available = claudeResult { return }
         claudeResult = result
-        if case .available(let snapshot) = result { recordClaudeActivity(snapshot) }
-    }
-
-    private func recordClaudeActivity(_ snapshot: ClaudeUsageSnapshot) {
-        guard snapshot.source == .claudeCode else { return }
-        let signature = Dictionary(
-            snapshot.limits.windows.map { ($0.identifier ?? "\($0.windowDurationMinutes)", $0.usedPercent) },
-            uniquingKeysWith: { first, _ in first }
+        // Desktop rounds and samples differently, so only compare Claude Code with itself.
+        guard case .available(let snapshot) = result, snapshot.source == .claudeCode else { return }
+        Self.observe(
+            snapshot.limits,
+            in: &claudeActivity,
+            signatureKey: Self.claudeUsageSignatureDefaultsKey,
+            dateKey: Self.claudeLastUsageChangeDefaultsKey
         )
-        guard signature != claudeUsageSignature else { return }
-        let defaults = UserDefaults.standard
-        // A falling percentage is a reset, not activity.
-        let increased = signature.contains { key, value in value > claudeUsageSignature[key] ?? value }
-        if increased {
-            claudeLastUsageChangeAt = snapshot.limits.fetchedAt
-            defaults.set(claudeLastUsageChangeAt, forKey: Self.claudeLastUsageChangeDefaultsKey)
-        }
-        claudeUsageSignature = signature
-        defaults.set(signature, forKey: Self.claudeUsageSignatureDefaultsKey)
     }
 
     private func refreshClaudeViaCodeIfNeeded(now: Date = Date(), force: Bool, maximumAge: TimeInterval) {
         guard monitoringEnabled,
               claudeProviderVisible,
               claudeAutomaticRefreshEnabled || force,
-              !claudeCodeRefreshInProgress,
-              ClaudeCodeIntegration.isAvailable else { return }
+              !claudeCodeRefreshInProgress else { return }
         if !force {
             if case .available(let snapshot) = claudeResult,
                snapshot.source == .claudeCode,
@@ -349,7 +365,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
                     ? maximumAge
                     : min(
                         Self.claudeCodeMaximumRetryInterval,
-                        Self.claudeCodePollInterval * pow(2, Double(claudeCodeRefreshFailures - 1))
+                        Self.claudeCodeInitialRetryInterval * pow(2, Double(claudeCodeRefreshFailures - 1))
                     )
                 guard now.timeIntervalSince(lastAttempt) >= retryInterval else { return }
             }
@@ -362,7 +378,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         updateActionAvailability()
         Task { [weak self] in
             let succeeded = await ClaudeCodeUsageRefresher.refresh()
-            self?.completeClaudeCodeRefresh(succeeded: succeeded, force: force)
+            self?.completeClaudeCodeRefresh(succeeded: succeeded)
         }
     }
 
@@ -394,7 +410,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         claudeCodeFollowUpTimer = nil
     }
 
-    private func completeClaudeCodeRefresh(succeeded: Bool, force: Bool) {
+    private func completeClaudeCodeRefresh(succeeded: Bool) {
         claudeCodeRefreshInProgress = false
         claudeCodeRefreshFailures = succeeded ? 0 : min(claudeCodeRefreshFailures + 1, 10)
         if !succeeded { logger.error("Claude Code did not return fresh usage data") }
@@ -402,7 +418,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         readClaudeUsage()
         render()
         updateActionAvailability()
-        if !succeeded { refreshClaudeViaDesktopIfNeeded(force: force) }
     }
 
     private func render() {
@@ -522,14 +537,14 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private func selectDisplayedLimits(now: Date = Date()) -> [DisplayedLimit] {
         var candidates: [(limit: DisplayedLimit, activity: Date?)] = []
         if codexProviderVisible, clientConnected, let window = codexSnapshot?.mostConstrainedWindow {
-            candidates.append((DisplayedLimit(provider: .codex, window: window), codexLastUsageChangeAt))
+            candidates.append((DisplayedLimit(provider: .codex, window: window), codexActivity.lastActivityAt))
         }
         var staleClaude: DisplayedLimit?
         if claudeProviderVisible,
            case .available(let claude) = claudeResult,
            let window = claude.limits.adjusted(to: now).mostConstrainedWindow {
             if claude.isFresh(at: now) {
-                let activity = [claude.lastUsageChangeAt, claudeLastUsageChangeAt].compactMap { $0 }.max()
+                let activity = [claude.lastUsageChangeAt, claudeActivity.lastActivityAt].compactMap { $0 }.max()
                 candidates.append((DisplayedLimit(provider: .claude, window: window), activity))
             } else {
                 staleClaude = DisplayedLimit(provider: .claude, window: window, isStale: true)
@@ -852,6 +867,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
               let previousApplication = NSRunningApplication(processIdentifier: previousPID),
               !previousApplication.isTerminated else { return }
         previousApplication.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
+
+    @objc private func systemDidWake(_ notification: Notification) {
+        // Timers pause during sleep; give the network a moment to come back first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.wakeRefreshDelay) { [weak self] in
+            guard let self, self.monitoringEnabled else { return }
+            self.claudeCodeRefreshFailures = 0
+            if self.codexProviderVisible { self.client.refresh() }
+            if self.claudeProviderVisible {
+                self.refreshClaude(maximumAge: ClaudeCodeUsageRefresher.minimumInterval)
+            }
+        }
     }
 
     @objc private func claudeCodeUsageUpdated(_ notification: Notification) {
