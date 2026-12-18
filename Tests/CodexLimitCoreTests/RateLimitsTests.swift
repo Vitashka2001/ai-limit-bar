@@ -48,6 +48,28 @@ import Testing
     #expect(snapshot.mostConstrainedWindow?.remainingPercent == 15)
 }
 
+@Test func prefersTheFiveHourWindowInTheMenuBar() {
+    func snapshot(five: Double, week: Double) -> RateLimitSnapshot {
+        RateLimitSnapshot(planType: nil, windows: [
+            RateLimitWindow(identifier: "five_hour", usedPercent: 100 - five, windowDurationMinutes: 300, resetsAt: nil),
+            RateLimitWindow(identifier: "seven_day", usedPercent: 100 - week, windowDurationMinutes: 10_080, resetsAt: nil),
+        ])
+    }
+    // The weekly limit is lower but not yet blocking, so the five-hour limit stays.
+    #expect(snapshot(five: 70, week: 40).menuBarWindow?.windowDurationMinutes == 300)
+    #expect(snapshot(five: 70, week: 20).menuBarWindow?.windowDurationMinutes == 300)
+    // Nearly used up and lower than the five-hour limit: the weekly limit takes over.
+    #expect(snapshot(five: 70, week: 19).menuBarWindow?.windowDurationMinutes == 10_080)
+    #expect(snapshot(five: 100, week: 0).menuBarWindow?.windowDurationMinutes == 10_080)
+    // When the five-hour limit is even lower, it is still the one that matters.
+    #expect(snapshot(five: 5, week: 15).menuBarWindow?.windowDurationMinutes == 300)
+
+    let weeklyOnly = RateLimitSnapshot(planType: nil, windows: [
+        RateLimitWindow(usedPercent: 50, windowDurationMinutes: 10_080, resetsAt: nil),
+    ])
+    #expect(weeklyOnly.menuBarWindow?.windowDurationMinutes == 10_080)
+}
+
 @Test func parsesClaudeDesktopUsageHistory() throws {
     let json = #"""
     {"version":2,"samples":[

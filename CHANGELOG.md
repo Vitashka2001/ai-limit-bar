@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.1 - 2026-12-18
+
+- Keeps the five-hour limit in the menu bar. A weekly limit takes its place only when less than 20% of it is left and it is lower than the five-hour limit.
+- Draws the menu bar's "5h" and "7d" labels in the same color as the percentage, so they are easier to read.
+
 ## 2.6.0 - 2026-12-16
 
 - Refreshes Claude limits about every two minutes while Claude is in use and every five minutes otherwise.

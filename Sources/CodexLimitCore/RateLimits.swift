@@ -63,6 +63,21 @@ public struct RateLimitSnapshot: Equatable, Sendable {
         windows.min { $0.windowDurationMinutes < $1.windowDurationMinutes }
     }
 
+    /// Below this share left, a longer window is about to block work and takes over the menu bar.
+    public static let criticalRemainingPercent: Double = 20
+
+    /// The window for the menu bar: the five-hour limit, unless a longer window is
+    /// nearly used up and has less left, because then that one is what stops work.
+    public var menuBarWindow: RateLimitWindow? {
+        guard let fiveHour else { return mostConstrainedWindow }
+        let blocking = windows.filter {
+            $0.windowDurationMinutes > fiveHour.windowDurationMinutes
+                && $0.remainingPercent < Self.criticalRemainingPercent
+                && $0.remainingPercent < fiveHour.remainingPercent
+        }
+        return blocking.min { $0.remainingPercent < $1.remainingPercent } ?? fiveHour
+    }
+
     public var mostConstrainedWindow: RateLimitWindow? {
         windows.min {
             if $0.remainingPercent == $1.remainingPercent {

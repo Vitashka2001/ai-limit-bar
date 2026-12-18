@@ -536,13 +536,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func selectDisplayedLimits(now: Date = Date()) -> [DisplayedLimit] {
         var candidates: [(limit: DisplayedLimit, activity: Date?)] = []
-        if codexProviderVisible, clientConnected, let window = codexSnapshot?.mostConstrainedWindow {
+        if codexProviderVisible, clientConnected, let window = codexSnapshot?.menuBarWindow {
             candidates.append((DisplayedLimit(provider: .codex, window: window), codexActivity.lastActivityAt))
         }
         var staleClaude: DisplayedLimit?
         if claudeProviderVisible,
            case .available(let claude) = claudeResult,
-           let window = claude.limits.adjusted(to: now).mostConstrainedWindow {
+           let window = claude.limits.adjusted(to: now).menuBarWindow {
             if claude.isFresh(at: now) {
                 let activity = [claude.lastUsageChangeAt, claudeActivity.lastActivityAt].compactMap { $0 }.max()
                 candidates.append((DisplayedLimit(provider: .claude, window: window), activity))
@@ -1296,7 +1296,7 @@ private enum LimitStatusImage {
         let window = shortLabel(limit.window)
         let windowAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium),
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .foregroundColor: limit.isStale ? NSColor.secondaryLabelColor : NSColor.labelColor,
         ]
         let valueAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
