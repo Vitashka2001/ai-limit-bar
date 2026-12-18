@@ -17,6 +17,7 @@ AI Limit Bar shows the most relevant fresh quota in the menu bar and all detecte
 - automatically follows recent Codex or Claude activity;
 - shows Codex and Claude side by side when both were active in the current 30-minute work session;
 - always prioritizes a fresh critical limit below 20%;
+- shows the 5-hour limit in the menu bar and switches to a weekly limit only when less than 20% of it is left and it is the lower one;
 - shows every detected 5-hour and weekly quota;
 - shows each limit's reset date and time when supplied by Codex or Claude Code;
 - lets you hide Codex or Claude from both the dashboard and menu-bar indicator;
