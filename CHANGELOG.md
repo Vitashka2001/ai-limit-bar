@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.2 - 2026-12-30
+
+- Keeps refreshing limits when the menu has not been opened for a while. macOS could put the app to sleep (App Nap) and hold its refresh timer back for many minutes; the Mac itself can still sleep.
+- Keeps the refresh timer running while the menu is open.
+- Starts a new refresh if a previous one never reported back, and records refresh attempts in the system log.
+
 ## 2.6.1 - 2026-12-18
 
 - Keeps the five-hour limit in the menu bar. A weekly limit takes its place only when less than 20% of it is left and it is lower than the five-hour limit.
