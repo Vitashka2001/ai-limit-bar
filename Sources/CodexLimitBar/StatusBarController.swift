@@ -23,6 +23,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private static let claudeCodeInitialRetryInterval: TimeInterval = 60
     private static let wakeRefreshDelay: TimeInterval = 5
     private static let claudeCodeMaximumRetryInterval: TimeInterval = 30 * 60
+    /// Longer than the refresher's own timeout, so only a refresh that never reported back is abandoned.
+    private static let claudeCodeAbandonedRefreshInterval: TimeInterval = 90
 
     private let statusItem = NSStatusBar.system.statusItem(withLength: 90)
     private let client = CodexAppServerClient()
@@ -45,6 +47,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     ) { [weak self] in self?.refreshNow() }
 
     private var refreshTimer: Timer?
+    /// Keeps App Nap from deferring the refresh timer while the app has no visible window.
+    private var monitoringActivity: NSObjectProtocol?
     private var codexSnapshot: RateLimitSnapshot?
     private var claudeResult: ClaudeUsageReadResult = .noData
     private var account: CodexAccount?
@@ -122,8 +126,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     func stop() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        stopRefreshTimer()
         cancelClaudeCodeFollowUp()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
@@ -354,8 +357,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private func refreshClaudeViaCodeIfNeeded(now: Date = Date(), force: Bool, maximumAge: TimeInterval) {
         guard monitoringEnabled,
               claudeProviderVisible,
-              claudeAutomaticRefreshEnabled || force,
-              !claudeCodeRefreshInProgress else { return }
+              claudeAutomaticRefreshEnabled || force else { return }
+        if claudeCodeRefreshInProgress {
+            guard let lastAttempt = claudeCodeLastRefreshAttemptAt,
+                  now.timeIntervalSince(lastAttempt) >= Self.claudeCodeAbandonedRefreshInterval else { return }
+            logger.error("Claude Code usage refresh never finished; starting a new one")
+            claudeCodeRefreshInProgress = false
+        }
         if !force {
             if case .available(let snapshot) = claudeResult,
                snapshot.source == .claudeCode,
@@ -374,11 +382,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         cancelClaudeCodeFollowUp()
         claudeCodeRefreshInProgress = true
         claudeCodeLastRefreshAttemptAt = now
+        let attempt = now
+        logger.notice("Refreshing Claude usage through Claude Code (forced: \(force, privacy: .public))")
         render()
         updateActionAvailability()
         Task { [weak self] in
             let succeeded = await ClaudeCodeUsageRefresher.refresh()
-            self?.completeClaudeCodeRefresh(succeeded: succeeded)
+            self?.completeClaudeCodeRefresh(succeeded: succeeded, startedAt: attempt)
         }
     }
 
@@ -410,7 +420,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         claudeCodeFollowUpTimer = nil
     }
 
-    private func completeClaudeCodeRefresh(succeeded: Bool) {
+    private func completeClaudeCodeRefresh(succeeded: Bool, startedAt: Date) {
+        // A refresh that was given up on must not overwrite the state of the one that replaced it.
+        guard startedAt == claudeCodeLastRefreshAttemptAt else { return }
         claudeCodeRefreshInProgress = false
         claudeCodeRefreshFailures = succeeded ? 0 : min(claudeCodeRefreshFailures + 1, 10)
         if !succeeded { logger.error("Claude Code did not return fresh usage data") }
@@ -612,12 +624,31 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func startRefreshTimer() {
         guard refreshTimer == nil else { return }
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        // A menu bar app has no window, so macOS would otherwise nap it and hold the timer back
+        // for many minutes. Idle system sleep stays allowed.
+        monitoringActivity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Keeps AI usage limits in the menu bar current"
+        )
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if self.codexProviderVisible { self.client.refresh() }
                 if self.claudeProviderVisible { self.refreshClaude() }
             }
+        }
+        timer.tolerance = 5
+        // Common modes keep the timer running while the menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    private func stopRefreshTimer() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        if let monitoringActivity {
+            ProcessInfo.processInfo.endActivity(monitoringActivity)
+            self.monitoringActivity = nil
         }
     }
 
@@ -631,8 +662,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             if claudeProviderVisible { refreshClaude() }
             startRefreshTimer()
         } else {
-            refreshTimer?.invalidate()
-            refreshTimer = nil
+            stopRefreshTimer()
             cancelClaudeCodeFollowUp()
             stopOwnedClaudeDesktop()
             client.stop()
